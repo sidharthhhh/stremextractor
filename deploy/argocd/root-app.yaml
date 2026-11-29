@@ -1,0 +1,28 @@
+# Root "app of apps". Apply once after Argo CD is installed:
+#   kubectl apply -f deploy/argocd/root-app.yaml
+# (The setup scripts in deploy/scripts do this for you.)
+# Everything else is then created and kept in sync from Git.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/sidharthhhh/stremextractor.git
+    targetRevision: main
+    path: deploy/argocd/apps
+    helm:
+      valuesObject:
+        repoURL: https://github.com/sidharthhhh/stremextractor.git
+        targetRevision: main
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

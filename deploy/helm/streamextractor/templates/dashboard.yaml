@@ -1,0 +1,12 @@
+{{- if and .Values.metrics.enabled .Values.metrics.dashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "streamextractor.fullname" . }}-dashboard
+  labels:
+    {{- include "streamextractor.labels" . | nindent 4 }}
+    {{- toYaml .Values.metrics.dashboard.labels | nindent 4 }}
+data:
+  streamextractor.json: |-
+{{ .Files.Get "dashboards/streamextractor.json" | indent 4 }}
+{{- end }}

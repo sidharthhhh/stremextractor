@@ -1,0 +1,30 @@
+{{- if .Values.argocd.selfManage }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  project: {{ .Values.project }}
+  sources:
+    - repoURL: {{ .Values.charts.argocd.repoURL }}
+      chart: {{ .Values.charts.argocd.chart }}
+      targetRevision: {{ .Values.charts.argocd.version }}
+      helm:
+        releaseName: argocd
+        valueFiles:
+          - $values/deploy/argocd/argocd-values.yaml
+    {{- include "apps.valuesSource" . | nindent 4 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    # Never prune Argo CD's own resources automatically: a bad commit must not delete the controller.
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+{{- end }}

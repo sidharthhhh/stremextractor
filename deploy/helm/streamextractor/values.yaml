@@ -1,0 +1,97 @@
+# Default values for the StreamExtractor chart.
+
+image:
+  repository: ghcr.io/sidharthhhh/stremextractor
+  # Bumped automatically by .github/workflows/release.yml on every push to main.
+  tag: "latest" # image-tag
+  pullPolicy: IfNotPresent
+
+# Needed only if the GHCR package is private, e.g. [{ name: ghcr-pull }]
+imagePullSecrets: []
+
+# Job state lives in process memory, so keep a single replica (Recreate strategy).
+# Scale throughput with config.maxConcurrentJobs instead.
+replicaCount: 1
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Application settings, rendered into a ConfigMap and loaded as env vars.
+config:
+  logLevel: INFO
+  maxConcurrentJobs: 2
+  maxQueuedJobs: 20
+  maxFilesizeMb: 2048
+  ffmpegTimeoutSeconds: 1800
+  fileCleanupDelay: 60
+  taskTtlSeconds: 3600
+  allowPrivateUrls: false
+  # The backend serves the frontend (same origin), so CORS is not needed.
+  corsOrigins: ""
+  # Any extra env vars: { KEY: value }
+  extraEnv: {}
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: true
+  className: traefik # k3s ships Traefik
+  # Empty host = match any hostname, so the app answers on http://<node-ip>/.
+  # Set a real domain for production, e.g. streamextractor.example.com
+  host: ""
+  path: /
+  annotations: {}
+  # tls:
+  #   - secretName: streamextractor-tls
+  #     hosts: [streamextractor.example.com]
+  tls: []
+
+# Scratch space for downloads/encodes (wiped on every start anyway).
+tempStorage:
+  sizeLimit: 10Gi
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+
+metrics:
+  enabled: true
+  port: 9100
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+    # Extra labels if your Prometheus selects ServiceMonitors by label.
+    labels: {}
+  prometheusRule:
+    enabled: true
+    labels: {}
+  # Grafana dashboard ConfigMap, picked up by the Grafana sidecar.
+  dashboard:
+    enabled: true
+    labels:
+      grafana_dashboard: "1"

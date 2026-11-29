@@ -1,0 +1,5 @@
+apiVersion: v2
+name: platform-apps
+description: App-of-apps - Argo CD Applications for StreamExtractor and its monitoring stack
+type: application
+version: 0.1.0

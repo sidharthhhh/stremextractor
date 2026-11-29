@@ -1,0 +1,68 @@
+# Values for the argo/argo-cd Helm chart.
+# Used twice, keep both in sync automatically by editing only this file:
+#   1. deploy/scripts/setup-* install Argo CD with `helm upgrade --install -f` this file.
+#   2. The "argocd" Application then manages Argo CD itself from Git (self-management).
+
+global:
+  # No hostname: the UI is served path-based at http://<node-ip>/argocd
+  domain: ""
+
+configs:
+  params:
+    # TLS is terminated at the ingress (or not at all on a LAN); serve plain HTTP.
+    server.insecure: true
+    server.rootpath: /argocd
+    server.basehref: /argocd
+  cm:
+    timeout.reconciliation: 180s
+    # Treat Applications as healthy only when their resources are healthy (needed for app-of-apps).
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+
+server:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    hostname: ""
+    path: /argocd
+    pathType: Prefix
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 1Gi }
+
+applicationSet:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+redis:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+# Not needed for a single-admin setup; enable if you add SSO or notifications.
+dex:
+  enabled: false
+notifications:
+  enabled: false

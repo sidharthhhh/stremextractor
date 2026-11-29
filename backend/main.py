@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend import metrics
 from backend.config import settings
 from backend.models import DownloadRequest, DownloadResponse, TaskStatus
 from backend.services import jobs
@@ -46,6 +47,9 @@ async def lifespan(_: FastAPI):
         logger.info("Removed %d leftover file(s) from %s", removed, settings.temp_dir)
     if ffmpeg_path() is None:
         logger.warning("FFmpeg not found on PATH: trimming/conversion and stream merging will fail")
+    metrics.FFMPEG_AVAILABLE.set(1 if ffmpeg_path() else 0)
+    metrics.JOBS_ACTIVE.set_function(tasks.count_active)
+    metrics_server = metrics.start_metrics_server(settings.metrics_port)
     jobs.start_executor()
     sweeper = asyncio.create_task(_sweeper())
     try:
@@ -53,6 +57,7 @@ async def lifespan(_: FastAPI):
     finally:
         sweeper.cancel()
         jobs.shutdown_executor()
+        metrics.stop_metrics_server(metrics_server)
 
 
 app = FastAPI(
@@ -62,6 +67,8 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/api/openapi.json" if settings.debug else None,
 )
+
+app.add_middleware(metrics.MetricsMiddleware)
 
 if settings.cors_origins_list:
     app.add_middleware(
@@ -100,9 +107,11 @@ async def api_download(request: DownloadRequest):
         try:
             await run_in_threadpool(ensure_public_url, str(request.url))
         except UnsafeURLError as exc:
+            metrics.JOBS_REJECTED.labels("unsafe_url").inc()
             raise HTTPException(status_code=400, detail=str(exc))
 
     if tasks.count_active() >= settings.max_queued_jobs:
+        metrics.JOBS_REJECTED.labels("queue_full").inc()
         raise HTTPException(status_code=429, detail="Server is busy, please try again shortly")
 
     task_id = str(uuid.uuid4())

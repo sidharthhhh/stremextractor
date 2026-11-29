@@ -1,0 +1,9 @@
+apiVersion: v2
+name: streamextractor
+description: StreamExtractor - download, trim and convert videos (FastAPI + yt-dlp + FFmpeg)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+home: https://github.com/sidharthhhh/stremextractor
+sources:
+  - https://github.com/sidharthhhh/stremextractor

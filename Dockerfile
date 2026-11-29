@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 
 # ---- Frontend build -------------------------------------------------------
-FROM node:22-alpine AS frontend
+# Static assets are platform independent: build them natively even for multi-arch images.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund

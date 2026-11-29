@@ -1,0 +1,31 @@
+{{- if .Values.streamextractor.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: streamextractor
+  namespace: argocd
+  annotations:
+    # After the monitoring stack, so the ServiceMonitor/PrometheusRule CRDs exist.
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: deploy/helm/streamextractor
+    helm:
+      releaseName: streamextractor
+      {{- with .Values.streamextractor.values }}
+      valuesObject:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Values.streamextractor.namespace }}
+  syncPolicy:
+    {{- include "apps.syncPolicy" . | nindent 4 }}
+    syncOptions:
+      - CreateNamespace=true
+{{- end }}

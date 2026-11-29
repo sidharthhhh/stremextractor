@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     reload: bool = False          # enable auto-reload only in local dev
     debug: bool = False           # gates the /api/debug/* endpoints
     log_level: str = "INFO"
+    metrics_port: int = 0         # Prometheus /metrics on a separate port; 0 disables
 
     # --- CORS (comma-separated list of allowed origins; empty = same-origin only) ---
     # e.g. "https://app.example.com,https://www.example.com"

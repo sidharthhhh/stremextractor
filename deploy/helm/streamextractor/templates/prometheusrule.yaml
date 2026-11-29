@@ -1,0 +1,65 @@
+{{- if and .Values.metrics.enabled .Values.metrics.prometheusRule.enabled }}
+{{- $ns := .Release.Namespace }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "streamextractor.fullname" . }}
+  labels:
+    {{- include "streamextractor.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  groups:
+    - name: streamextractor
+      rules:
+        - alert: StreamExtractorDown
+          expr: absent(up{job="{{ include "streamextractor.fullname" . }}", namespace="{{ $ns }}"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: StreamExtractor is down or not being scraped
+            description: No healthy StreamExtractor target in namespace {{ $ns }} for 5 minutes.
+        - alert: StreamExtractorFFmpegMissing
+          expr: max(streamextractor_ffmpeg_available{namespace="{{ $ns }}"}) == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: FFmpeg is missing from the StreamExtractor container
+            description: Trimming, format conversion and stream merging will fail.
+        - alert: StreamExtractorHighFailureRate
+          expr: |
+            (
+              sum(rate(streamextractor_jobs_total{namespace="{{ $ns }}", result="failed"}[15m]))
+              / sum(rate(streamextractor_jobs_total{namespace="{{ $ns }}"}[15m]))
+            ) > 0.5
+            and sum(increase(streamextractor_jobs_total{namespace="{{ $ns }}"}[15m])) >= 5
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: More than half of StreamExtractor jobs are failing
+            description: Usually an outdated yt-dlp. Rebuild and redeploy the image to pick up the latest release.
+        - alert: StreamExtractorQueueSaturated
+          expr: max(streamextractor_jobs_active{namespace="{{ $ns }}"}) >= {{ .Values.config.maxQueuedJobs }}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: StreamExtractor job queue is full
+            description: New requests are rejected with HTTP 429. Consider raising config.maxConcurrentJobs.
+        - alert: StreamExtractorHigh5xxRate
+          expr: |
+            sum(rate(streamextractor_http_requests_total{namespace="{{ $ns }}", status=~"5.."}[5m]))
+            / sum(rate(streamextractor_http_requests_total{namespace="{{ $ns }}"}[5m])) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: StreamExtractor is returning HTTP 5xx errors
+            description: More than 5% of requests failed with a server error for 10 minutes.
+{{- end }}

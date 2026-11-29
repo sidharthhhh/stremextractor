@@ -134,3 +134,25 @@ def test_expired_tasks_swept(tmp_path):
     expired = tasks.pop_expired(ttl_seconds=-1)
     assert "old-task" in [t.id for t in expired]
     assert tasks.get("old-task") is None
+
+
+def test_metrics_recorded(client, monkeypatch):
+    from prometheus_client import REGISTRY, generate_latest
+
+    monkeypatch.setattr(jobs, "download_video", _fake_download())
+    before = REGISTRY.get_sample_value(
+        "streamextractor_jobs_total", {"format": "mp4", "result": "completed"}
+    ) or 0
+    task_id = client.post("/api/download", json={"url": "https://example.com/v"}).json()["task_id"]
+    _wait(client, task_id)
+    # the counter is incremented in the worker's finally-block, right after the status update
+    deadline = time.time() + 2
+    while time.time() < deadline and (REGISTRY.get_sample_value(
+        "streamextractor_jobs_total", {"format": "mp4", "result": "completed"}) or 0) == before:
+        time.sleep(0.02)
+    assert REGISTRY.get_sample_value(
+        "streamextractor_jobs_total", {"format": "mp4", "result": "completed"}
+    ) == before + 1
+    text = generate_latest().decode()
+    assert 'route="/api/status/{task_id}"' in text  # route templates, not raw ids
+    assert task_id not in text

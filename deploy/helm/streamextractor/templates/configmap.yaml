@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "streamextractor.fullname" . }}
+  labels:
+    {{- include "streamextractor.labels" . | nindent 4 }}
+data:
+  LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+  MAX_CONCURRENT_JOBS: {{ .Values.config.maxConcurrentJobs | quote }}
+  MAX_QUEUED_JOBS: {{ .Values.config.maxQueuedJobs | quote }}
+  MAX_FILESIZE_MB: {{ .Values.config.maxFilesizeMb | quote }}
+  FFMPEG_TIMEOUT_SECONDS: {{ .Values.config.ffmpegTimeoutSeconds | quote }}
+  FILE_CLEANUP_DELAY: {{ .Values.config.fileCleanupDelay | quote }}
+  TASK_TTL_SECONDS: {{ .Values.config.taskTtlSeconds | quote }}
+  ALLOW_PRIVATE_URLS: {{ .Values.config.allowPrivateUrls | quote }}
+  CORS_ORIGINS: {{ .Values.config.corsOrigins | quote }}
+  METRICS_PORT: {{ ternary .Values.metrics.port 0 .Values.metrics.enabled | quote }}
+  TEMP_DIR: /data/temp
+  XDG_CACHE_HOME: /tmp/cache
+  {{- range $key, $value := .Values.config.extraEnv }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}

@@ -8,9 +8,11 @@ Progress model (single 0-100 bar across stages):
 
 import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
+from backend import metrics
 from backend.config import settings
 from backend.models import DownloadRequest
 from backend.services.downloader import DownloadError, download_video
@@ -60,6 +62,8 @@ def run_job(request: DownloadRequest, task_id: str) -> None:
     temp_dir = settings.temp_dir
     needs_processing = request.needs_processing
     download_ceiling = 70.0 if needs_processing else 99.0
+    started = time.monotonic()
+    result_label = "failed"
 
     try:
         tasks.update(task_id, status="downloading", progress=0.0)
@@ -92,6 +96,7 @@ def run_job(request: DownloadRequest, task_id: str) -> None:
             final_path = processed
 
         tasks.update(task_id, status="completed", progress=100.0, result_file=final_path)
+        result_label = "completed"
         logger.info("Task %s completed: %s", task_id, os.path.basename(final_path))
 
     except (DownloadError, ProcessingError) as exc:
@@ -102,3 +107,6 @@ def run_job(request: DownloadRequest, task_id: str) -> None:
         logger.exception("Task %s crashed", task_id)
         tasks.update(task_id, status="failed", error="Unexpected server error")
         remove_task_files(temp_dir, task_id)
+    finally:
+        metrics.JOBS_TOTAL.labels(request.format, result_label).inc()
+        metrics.JOB_DURATION.labels(request.format).observe(time.monotonic() - started)
