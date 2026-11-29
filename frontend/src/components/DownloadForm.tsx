@@ -1,31 +1,38 @@
 import { useState } from 'react';
-import type { DownloadRequest } from '../api/client';
-import { Youtube, Settings2, Download, Crop, Clock } from 'lucide-react';
+import type { DownloadRequest, OutputFormat } from '../api/client';
+import { Youtube, Settings2, Download, Crop, Clock, AlertCircle } from 'lucide-react';
+
+// Seconds, MM:SS or HH:MM:SS with optional fractional seconds (mirrors backend validation).
+const TIME_PATTERN = String.raw`(\d+:)?(\d+:)?\d+(\.\d+)?`;
+const AUDIO_FORMATS: OutputFormat[] = ['mp3', 'wav'];
 
 interface Props {
     onSubmit: (data: DownloadRequest) => void;
     isLoading: boolean;
+    error?: string | null;
 }
 
-export function DownloadForm({ onSubmit, isLoading }: Props) {
+export function DownloadForm({ onSubmit, isLoading, error }: Props) {
     const [url, setUrl] = useState('');
     const [showAdvanced, setShowAdvanced] = useState(false);
 
     const [startTime, setStartTime] = useState('');
     const [endTime, setEndTime] = useState('');
     const [isVertical, setIsVertical] = useState(false);
-    const [format, setFormat] = useState('mp4');
+    const [format, setFormat] = useState<OutputFormat>('mp4');
+    const isAudio = AUDIO_FORMATS.includes(format);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!url) return;
+        const trimmedUrl = url.trim();
+        if (!trimmedUrl || isLoading) return;
 
         onSubmit({
-            url,
-            startTime: startTime || undefined,
-            endTime: endTime || undefined,
-            isVertical: isVertical,
-            format: format
+            url: trimmedUrl,
+            startTime: startTime.trim() || undefined,
+            endTime: endTime.trim() || undefined,
+            isVertical: isVertical && !isAudio,
+            format,
         });
     };
 
@@ -59,7 +66,7 @@ export function DownloadForm({ onSubmit, isLoading }: Props) {
             </div>
 
             {showAdvanced && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl border border-white/10 bg-white/5 backdrop-blur-sm animate-in fade-in slide-in-from-top-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl border border-white/10 bg-white/5 backdrop-blur-sm">
 
                     {/* Trimming */}
                     <div className="space-y-3">
@@ -67,8 +74,8 @@ export function DownloadForm({ onSubmit, isLoading }: Props) {
                             <Clock className="w-3.5 h-3.5" /> Trimming
                         </h4>
                         <div className="grid grid-cols-2 gap-2">
-                            <input type="text" placeholder="Start (e.g. 00:01:30)" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="w-full bg-black/20 border border-white/5 rounded-lg px-3 py-2 text-sm text-white placeholder-white/20 focus:outline-none focus:border-purple-500/50 transition-colors" />
-                            <input type="text" placeholder="End (e.g. 00:02:00)" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="w-full bg-black/20 border border-white/5 rounded-lg px-3 py-2 text-sm text-white placeholder-white/20 focus:outline-none focus:border-purple-500/50 transition-colors" />
+                            <input type="text" inputMode="decimal" pattern={TIME_PATTERN} title="Seconds, MM:SS or HH:MM:SS" aria-label="Start time" placeholder="Start (e.g. 00:01:30)" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="w-full bg-black/20 border border-white/5 rounded-lg px-3 py-2 text-sm text-white placeholder-white/20 focus:outline-none focus:border-purple-500/50 transition-colors" />
+                            <input type="text" inputMode="decimal" pattern={TIME_PATTERN} title="Seconds, MM:SS or HH:MM:SS" aria-label="End time" placeholder="End (e.g. 00:02:00)" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="w-full bg-black/20 border border-white/5 rounded-lg px-3 py-2 text-sm text-white placeholder-white/20 focus:outline-none focus:border-purple-500/50 transition-colors" />
                         </div>
                     </div>
 
@@ -81,8 +88,9 @@ export function DownloadForm({ onSubmit, isLoading }: Props) {
                             <input 
                                 type="checkbox" 
                                 id="isVertical" 
-                                checked={isVertical} 
-                                onChange={(e) => setIsVertical(e.target.checked)} 
+                                checked={isVertical && !isAudio}
+                                disabled={isAudio}
+                                onChange={(e) => setIsVertical(e.target.checked)}
                                 className="w-4 h-4 rounded border-white/20 bg-black/20 text-purple-500 focus:ring-purple-500/50" 
                             />
                             <label htmlFor="isVertical" className="text-sm text-white/90">
@@ -98,7 +106,8 @@ export function DownloadForm({ onSubmit, isLoading }: Props) {
                         </label>
                         <select
                             value={format}
-                            onChange={(e) => setFormat(e.target.value)}
+                            onChange={(e) => setFormat(e.target.value as OutputFormat)}
+                            aria-label="Output format"
                             className="w-full bg-black/20 border border-white/5 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-purple-500/50 transition-colors cursor-pointer appearance-none"
                         >
                             <option value="mp4" className="bg-gray-900">MP4 (Default - Best Quality)</option>
@@ -109,6 +118,13 @@ export function DownloadForm({ onSubmit, isLoading }: Props) {
                         </select>
                     </div>
 
+                </div>
+            )}
+
+            {error && (
+                <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                    <span>{error}</span>
                 </div>
             )}
 

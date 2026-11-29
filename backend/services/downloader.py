@@ -1,88 +1,163 @@
-import yt_dlp
+import glob
+import logging
 import os
-import uuid
+import re
 import time
-from backend.state import update_task
+from dataclasses import dataclass
+from typing import Callable, Optional
 
-def download_video(url: str, task_id: str, output_dir: str) -> str:
+import yt_dlp
+
+logger = logging.getLogger(__name__)
+
+ProgressCallback = Callable[[float], None]
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_PARTIAL_SUFFIXES = (".part", ".ytdl", ".temp")
+
+
+class DownloadError(Exception):
+    """Raised with a user-presentable message when yt-dlp fails."""
+
+
+@dataclass
+class DownloadResult:
+    path: str
+    title: Optional[str]
+    duration: Optional[float]
+
+
+class _YtdlpLogger:
+    """Route yt-dlp output through the standard logging module."""
+
+    def debug(self, msg):
+        if not msg.startswith("[debug] "):
+            logger.debug(msg)
+
+    def info(self, msg):
+        logger.debug(msg)
+
+    def warning(self, msg):
+        logger.warning(msg)
+
+    def error(self, msg):
+        logger.error(msg)
+
+
+def _clean_error(exc: Exception) -> str:
+    msg = _ANSI_RE.sub("", str(exc)).strip()
+    msg = re.sub(r"^ERROR:\s*", "", msg)
+    return msg or "Download failed"
+
+
+def _find_output(output_dir: str, task_id: str) -> Optional[str]:
+    """Locate the finished (non-partial) file yt-dlp wrote for this task."""
+    candidates = [
+        p for p in glob.glob(os.path.join(output_dir, f"{glob.escape(task_id)}.*"))
+        if not any(s in os.path.basename(p) for s in _PARTIAL_SUFFIXES)
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=os.path.getsize)
+
+
+def download_video(
+    url: str,
+    task_id: str,
+    output_dir: str,
+    *,
+    audio_only: bool = False,
+    max_filesize: Optional[int] = None,
+    on_progress: Optional[ProgressCallback] = None,
+) -> DownloadResult:
     """
-    Downloads the video to the specified directory and updates progress via progress_hook.
-    Returns the file path of the downloaded video.
+    Download a single video (or just its audio track) into output_dir.
+
+    on_progress receives the overall download fraction in [0, 1], accounting for
+    separately downloaded video and audio streams.
     """
     os.makedirs(output_dir, exist_ok=True)
-    
-    # Standard output template
-    outtmpl = os.path.join(output_dir, f"{task_id}.%(ext)s")
-    
+    finished_parts: set = set()
+
     def progress_hook(d):
-        if d['status'] == 'downloading':
-            try:
-                # Calculate progress percentage
-                total = d.get('total_bytes') or d.get('total_bytes_estimate')
-                downloaded = d.get('downloaded_bytes', 0)
-                if total:
-                    pct = (downloaded / total) * 100
-                    update_task(task_id, status='downloading', progress=round(pct, 2))
-                else:
-                    # Fallback if size is unknown
-                    update_task(task_id, status='downloading', progress=10.0)
-            except Exception as e:
-                pass
-        elif d['status'] == 'finished':
-            update_task(task_id, status='processing', progress=100.0)
+        if on_progress is None:
+            return
+        info = d.get("info_dict") or {}
+        n_parts = len(info.get("requested_formats") or []) or 1
+        filename = d.get("filename")
+        if d["status"] == "finished":
+            finished_parts.add(filename)
+            frac = 1.0
+        elif d["status"] == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate")
+            frac = (d.get("downloaded_bytes", 0) / total) if total else 0.0
+        else:
+            return
+        done = len(finished_parts - {filename})
+        on_progress(min(1.0, (done + min(frac, 1.0)) / n_parts))
+
+    if audio_only:
+        # No point fetching video we'll throw away.
+        fmt = "bestaudio/best"
+    else:
+        # Prefer MP4-native streams (cheap remux), fall back to anything.
+        fmt = "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
 
     ydl_opts = {
-        'format': 'bestvideo+bestaudio/best',
-        'outtmpl': outtmpl,
-        'merge_output_format': 'mp4',
-        'progress_hooks': [progress_hook],
-        'quiet': True,
-        'no_warnings': True,
-        # Trick YouTube into thinking the request comes from an Android app
-        # This completely bypasses the new web bot-protection without cookies!
-        'extractor_args': {
-            'youtube': {
-                'player_client': ['android', 'web'],
-            }
-        },
+        "format": fmt,
+        "outtmpl": os.path.join(output_dir, f"{task_id}.%(ext)s"),
+        "noplaylist": True,
+        "progress_hooks": [progress_hook],
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "logger": _YtdlpLogger(),
+        "socket_timeout": 30,
+        "retries": 3,
+        "fragment_retries": 3,
+        "overwrites": True,
+        # Request the Android client first; it is less affected by YouTube's
+        # web bot-protection than the default web client.
+        "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
     }
+    if not audio_only:
+        ydl_opts["merge_output_format"] = "mp4"
+    if max_filesize:
+        ydl_opts["max_filesize"] = max_filesize
 
+    info = None
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            filename = ydl.prepare_filename(info)
-            # if merge_output_format changed extension, handle it:
-            if filename.endswith('.webm'):
-                 filename = filename.replace('.webm', '.mp4')
-            elif filename.endswith('.mkv'):
-                 filename = filename.replace('.mkv', '.mp4')
-            
-            # Since Outtmpl will dictate the path mostly
-            ext = info.get('ext', 'mp4')
-            result_file = os.path.join(output_dir, f"{task_id}.mp4")
-            
-            # find actual file if different
-            if not os.path.exists(result_file):
-                 for root, dirs, files in os.walk(output_dir):
-                     for f in files:
-                         if f.startswith(task_id) and f.endswith(".mp4"):
-                             return os.path.join(root, f)
-                             
-            return result_file
-    except Exception as e:
-        # Handle Windows yt-dlp merge temp rename error
-        if "WinError 32" in str(e) and ".temp.mp4" in str(e):
-            time.sleep(1) # wait for antivirus/ffmpeg lock to release
+    except Exception as exc:
+        # Windows: antivirus/ffmpeg can briefly lock the merged temp file and make
+        # yt-dlp's final rename fail even though the download itself succeeded.
+        if "WinError 32" in str(exc):
+            time.sleep(1)
             temp_file = os.path.join(output_dir, f"{task_id}.temp.mp4")
-            final_file = os.path.join(output_dir, f"{task_id}.mp4")
             if os.path.exists(temp_file):
                 try:
-                    os.rename(temp_file, final_file)
-                    return final_file
-                except:
-                    return temp_file # fallback to temp file if still locked
-            elif os.path.exists(final_file):
-                return final_file
-                
-        update_task(task_id, status='failed', error=str(e))
-        raise e
+                    os.replace(temp_file, os.path.join(output_dir, f"{task_id}.mp4"))
+                except OSError:
+                    pass
+        path = _find_output(output_dir, task_id)
+        if path is None:
+            raise DownloadError(_clean_error(exc)) from exc
+        logger.warning("Task %s: recovered output after yt-dlp error: %s", task_id, exc)
+
+    path = None
+    if info:
+        for item in info.get("requested_downloads") or []:
+            candidate = item.get("filepath")
+            if candidate and os.path.exists(candidate):
+                path = candidate
+                break
+    path = path or _find_output(output_dir, task_id)
+    if path is None:
+        raise DownloadError("Download finished but no output file was produced (file may exceed the size limit)")
+
+    return DownloadResult(
+        path=path,
+        title=(info or {}).get("title"),
+        duration=(info or {}).get("duration"),
+    )

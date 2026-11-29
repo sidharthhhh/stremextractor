@@ -10,106 +10,131 @@ It features a premium React UI with glassmorphism design and a powerful Python b
 
 ## 🌟 Features
 - **Wide Platform Support**: Powered by `yt-dlp` to support hundreds of websites.
-- **Optional Processing**: Trim your videos by start/end times or crop by dimensions using `FFmpeg`.
-- **Live Progress Tracking**: See exactly what the server is doing while downloading or processing.
-- **Local Privacy**: Everything runs on your own machine. Downloaded videos and temp files are automatically deleted from the server space shortly after your extraction finishes.
-- **Modern UI**: An atmospheric and highly responsive user interface built with Vite, React, and TailwindCSS.
+- **Optional Processing**: Trim by start/end time, convert to a 9:16 Shorts/Reels layout, or export as MP4, H.264 MP4, WebM, MP3 or WAV using `FFmpeg`.
+- **Efficient Pipeline**: Audio-only exports skip the video download, MP4-native streams are preferred for cheap remuxing, and plain MP4 trims use stream copy (no re-encode).
+- **Live Progress Tracking**: A single progress bar across download and FFmpeg processing, with clear error messages when something fails.
+- **Local Privacy**: Files are deleted right after you download them; uncollected files and stale jobs are swept automatically.
+- **Production Ready**: Bounded job queue, SSRF protection, input validation, health checks, structured logging, tests, CI and a single-container Docker image.
 
 ---
 
 ## 🚀 Getting Started
 
-### Prerequisites
+### Option A: Docker (recommended for deployment)
+
+```bash
+docker compose up --build
+```
+
+Open `http://localhost:8000`. The image bundles FFmpeg, builds the frontend and serves it
+from the backend, so there is only one origin and no CORS setup.
+
+### Option B: Local development
+
+#### Prerequisites
 1. **Node.js** (v18 or higher) for the React frontend.
-2. **Python** (3.9 or higher) for the FastAPI backend.
-3. **FFmpeg** installed on your system.
-   - *Windows*: Download from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) or use a package manager like `choco install ffmpeg`.
+2. **Python** (3.10 or higher) for the FastAPI backend.
+3. **FFmpeg** installed and on your `PATH`.
+   - *Windows*: `choco install ffmpeg` or download from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/).
    - *Mac*: `brew install ffmpeg`
    - *Linux*: `sudo apt install ffmpeg`
 
-### 1. Start the Backend
+#### 1. Start the backend
 
-Open a terminal in the root directory and set up the Python environment:
+From the repository root:
 
 ```bash
-# Optional but recommended: Create a virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+python -m venv backend/venv
+source backend/venv/bin/activate      # Windows: backend\venv\Scripts\activate
 
-# Install dependencies
 pip install -r backend/requirements.txt
+cp backend/.env.example backend/.env  # optional, defaults work for local dev
 
-# Configure environment variables (copy the example and edit as needed)
-cp backend/.env.example backend/.env
-
-# Start the server
 python -m uvicorn backend.main:app --reload --port 8000
-
-# On Windows using the venv Python (if the above doesn't find uvicorn):
-.\backend\venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
 ```
 
-The FastAPI backend will now be running at `http://localhost:8000`.
+#### 2. Start the frontend
 
-### 2. Start the Frontend
-
-Open a **new** terminal window, navigate to the frontend folder, and start the development server:
+In a second terminal:
 
 ```bash
 cd frontend
-
-# Install Node dependencies
 npm install
-
-# Configure environment variables (copy the example and edit as needed)
-cp .env.example .env
-
-# Start the Vite dev server
 npm run dev
 ```
-The React frontend will be running at `http://localhost:5173`.
+
+Open `http://localhost:5173`. The Vite dev server proxies `/api` to the backend on
+port 8000, so no frontend `.env` is required.
+
+#### Running the tests
+
+```bash
+pip install -r backend/requirements-dev.txt
+python -m pytest backend/tests -q      # FFmpeg integration tests run when ffmpeg is installed
+
+cd frontend && npm run lint && npm run build
+```
 
 ---
 
 ## ⚙️ Configuration (Environment Variables)
 
-Both services are configured via `.env` files. Copy the provided `.env.example`
-files and override values per environment. **Never commit real `.env` files** —
-they are gitignored; only the `.env.example` templates are tracked.
+Copy the `.env.example` files and override values per environment. **Never commit real
+`.env` files**; they are gitignored.
 
-### Backend (`backend/.env`)
+### Backend (`backend/.env` or real environment variables)
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `HOST` | `0.0.0.0` | Address the server binds to. |
-| `PORT` | `8000` | Port the server listens on. |
+| `HOST` / `PORT` | `0.0.0.0` / `8000` | Bind address and port. |
 | `RELOAD` | `false` | Auto-reload on code changes (local dev only). |
-| `DEBUG` | `false` | Exposes the `/api/debug/tasks` endpoint. Keep `false` in production. |
-| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated list of allowed frontend origins. |
-| `TEMP_DIR` | `backend/temp` | Directory for temporary download/processing files. |
-| `FILE_CLEANUP_DELAY` | `5` | Seconds to keep a finished file before deleting it. |
+| `DEBUG` | `false` | Exposes `/api/debug/tasks` and `/api/docs`. Keep `false` in production. |
+| `LOG_LEVEL` | `INFO` | Python log level. |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed origins for split deployments. Empty disables CORS. |
+| `STATIC_DIR` | _unset_ | Serve the built frontend from this directory at `/`. |
+| `TEMP_DIR` | `backend/temp` | Working directory for downloads. **Wiped on startup.** |
+| `MAX_CONCURRENT_JOBS` | `2` | Downloads/encodes running in parallel. |
+| `MAX_QUEUED_JOBS` | `20` | Pending + running jobs before the API returns `429`. |
+| `MAX_FILESIZE_MB` | `2048` | Reject larger downloads (`0` = unlimited). |
+| `FFMPEG_TIMEOUT_SECONDS` | `1800` | Hard limit for one FFmpeg run. |
+| `ALLOW_PRIVATE_URLS` | `false` | Allow URLs resolving to private/loopback IPs (disables the SSRF guard). |
+| `FILE_CLEANUP_DELAY` | `60` | Seconds to keep a file after it has been served (the retry link works during this window). |
+| `TASK_TTL_SECONDS` | `3600` | Finished jobs and uncollected files are removed after this. |
+| `CLEANUP_INTERVAL_SECONDS` | `60` | How often the cleanup sweeper runs. |
 
-### Frontend (`frontend/.env`)
+### Frontend (`frontend/.env`, build time)
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `VITE_API_BASE_URL` | `http://127.0.0.1:8000/api` | Base URL of the backend API (including the `/api` prefix). |
+| `VITE_API_BASE_URL` | `/api` | API base URL. Only set it when the frontend and backend live on different origins. |
+| `VITE_DEV_API_PROXY` | `http://127.0.0.1:8000` | Dev server only: where `/api` is proxied. |
+
+### API
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/api/download` | Start a job: `{ url, startTime?, endTime?, isVertical?, format? }`. Returns `202 { task_id }`. |
+| `GET` | `/api/status/{task_id}` | `{ status, progress, title, error }`. |
+| `GET` | `/api/file/{task_id}` | Download the result once `status == "completed"` (single use). |
+| `GET` | `/api/health` | Liveness check plus FFmpeg availability. |
+
+Times accept seconds (`90`, `1.5`), `MM:SS` or `HH:MM:SS(.ms)`. Formats: `mp4`, `mp4_h264`, `webm`, `mp3`, `wav`.
 
 ### Production notes
 
-- Set `DEBUG=false` and `RELOAD=false`.
-- Restrict `CORS_ORIGINS` to your real frontend domain(s) — avoid `*`.
-- Point `VITE_API_BASE_URL` at your deployed backend, then rebuild the frontend
-  (`npm run build`) so the value is baked into the static assets.
-- Run the backend without `--reload`, e.g.
-  `python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000`.
+- Run a **single worker process**. Job state lives in memory, so status polling must hit the
+  same process. Scale with `MAX_CONCURRENT_JOBS` rather than `--workers`.
+- Put the service behind a reverse proxy with TLS. The Docker image already trusts
+  `X-Forwarded-*` headers.
+- Keep `DEBUG=false` and `ALLOW_PRIVATE_URLS=false` on anything reachable from the internet.
+- Keep `yt-dlp` up to date (`pip install -U yt-dlp`, or rebuild the image), because sites change often.
 
 ---
 
 ## 💻 Usage
 
-1. Open your browser and navigate to `http://localhost:5173`.
+1. Open the app (`http://localhost:5173` in dev, `http://localhost:8000` with Docker).
 2. Paste the URL of the video you want to download.
-3. Optional: Click "Show advanced options" to specify start/end times or crop dimensions in pixels.
+3. Optional: click **Show advanced options** to set start/end times, a 9:16 vertical layout or an output format.
 4. Click **Extract & Download**.
-5. Wait for the extraction and processing phases to complete. The file will automatically begin downloading to your browser once ready!
+5. Watch the progress bar. The file downloads automatically when it is ready, and there is a fallback link if your browser blocks it.

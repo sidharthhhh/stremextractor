@@ -1,0 +1,17 @@
+.git
+.github
+**/node_modules
+**/dist
+**/venv
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+backend/temp
+backend/tests
+**/.env
+**/.env.*
+!**/.env.example
+.kilo
+*.md
+!frontend/README.md

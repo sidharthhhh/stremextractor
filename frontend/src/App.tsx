@@ -1,57 +1,41 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { DownloadForm } from './components/DownloadForm';
 import { ProgressTracker } from './components/ProgressTracker';
-import { downloadVideo, fetchTaskStatus, getDownloadUrl } from './api/client';
-import type { DownloadRequest, TaskStatus } from './api/client';
+import { downloadVideo, getDownloadUrl } from './api/client';
+import type { DownloadRequest } from './api/client';
+import { useTaskPolling } from './hooks/useTaskPolling';
 import { Sparkles, MonitorPlay } from 'lucide-react';
 
 function App() {
   const [taskId, setTaskId] = useState<string | null>(null);
-  const [status, setStatus] = useState<TaskStatus | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const status = useTaskPolling(taskId);
 
+  // Kick off the browser download once the file is ready. The response is sent
+  // as an attachment, so this does not navigate away from the app.
+  const completed = status?.status === 'completed';
   useEffect(() => {
-    let interval: number;
-
-    const checkStatus = async () => {
-      if (!taskId) return;
-      try {
-        const currentStatus = await fetchTaskStatus(taskId);
-        setStatus(currentStatus);
-
-        if (currentStatus.status === 'completed') {
-          window.location.href = getDownloadUrl(taskId);
-        }
-
-        if (currentStatus.status === 'completed' || currentStatus.status === 'failed') {
-          clearInterval(interval);
-        }
-      } catch (e) {
-        console.error("Failed to fetch task status", e);
-      }
-    };
-
-    if (taskId && (!status || (status.status !== 'completed' && status.status !== 'failed'))) {
-      interval = window.setInterval(checkStatus, 1500);
-      checkStatus();
+    if (completed && taskId) {
+      window.location.assign(getDownloadUrl(taskId));
     }
-
-    return () => clearInterval(interval);
-  }, [taskId]);
+  }, [completed, taskId]);
 
   const handleDownload = async (request: DownloadRequest) => {
+    setSubmitting(true);
+    setSubmitError(null);
     try {
-      const newTaskId = await downloadVideo(request);
-      setTaskId(newTaskId);
-      setStatus({ status: 'queued', progress: 0 });
+      setTaskId(await downloadVideo(request));
     } catch (e) {
-      console.error("Failed to start download", e);
-      alert("Failed to connect to the backend server. Make sure it's running.");
+      setSubmitError(e instanceof Error ? e.message : 'Failed to start the download.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const reset = () => {
     setTaskId(null);
-    setStatus(null);
+    setSubmitError(null);
   };
 
   return (
@@ -73,10 +57,14 @@ function App() {
         </div>
 
         <div className="bg-white/5 backdrop-blur-xl border border-white/10 shadow-2xl rounded-3xl p-6 md:p-8">
-          {(!taskId || !status || status.status === 'queued') ? (
-            <DownloadForm onSubmit={handleDownload} isLoading={!!taskId} />
+          {taskId && status ? (
+            <ProgressTracker
+              status={status}
+              downloadUrl={getDownloadUrl(taskId)}
+              onReset={reset}
+            />
           ) : (
-            <ProgressTracker status={status} onReset={reset} />
+            <DownloadForm onSubmit={handleDownload} isLoading={submitting} error={submitError} />
           )}
         </div>
 
@@ -84,7 +72,6 @@ function App() {
           Downloads are processed locally on your machine.
         </div>
       </main>
-
     </div>
   );
 }

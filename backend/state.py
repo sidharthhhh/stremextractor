@@ -1,18 +1,77 @@
-from typing import Dict
+"""
+Thread-safe in-memory task store.
 
-# In-memory storage for task statuses
-tasks_status: Dict[str, dict] = {}
+Jobs run in worker threads while the API reads status from the event loop, so all
+access goes through a lock. State is intentionally process-local: run a single
+backend worker process (the default) so status polling hits the same store.
+"""
 
-def get_task(task_id: str) -> dict:
-    if task_id not in tasks_status:
-        tasks_status[task_id] = {"status": "queued", "progress": 0.0, "result_file": None, "error": None}
-    return tasks_status[task_id]
+import threading
+import time
+from dataclasses import dataclass, field, asdict
+from typing import Dict, List, Optional
 
-def update_task(task_id: str, status: str, progress: float = 0.0, result_file: str = None, error: str = None):
-    task = get_task(task_id)
-    task["status"] = status
-    task["progress"] = progress
-    if result_file:
-        task["result_file"] = result_file
-    if error:
-        task["error"] = error
+TERMINAL_STATUSES = {"completed", "failed"}
+ACTIVE_STATUSES = {"queued", "downloading", "processing"}
+
+
+@dataclass
+class Task:
+    id: str
+    status: str = "queued"
+    progress: float = 0.0
+    title: Optional[str] = None
+    result_file: Optional[str] = None
+    error: Optional[str] = None
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+
+
+class TaskStore:
+    def __init__(self) -> None:
+        self._tasks: Dict[str, Task] = {}
+        self._lock = threading.Lock()
+
+    def create(self, task_id: str) -> Task:
+        with self._lock:
+            task = Task(id=task_id)
+            self._tasks[task_id] = task
+            return Task(**asdict(task))
+
+    def get(self, task_id: str) -> Optional[Task]:
+        """Return a snapshot copy of the task (safe to read without the lock)."""
+        with self._lock:
+            task = self._tasks.get(task_id)
+            return Task(**asdict(task)) if task else None
+
+    def update(self, task_id: str, **fields) -> None:
+        with self._lock:
+            task = self._tasks.get(task_id)
+            if task is None:
+                return
+            for key, value in fields.items():
+                setattr(task, key, value)
+            task.updated_at = time.time()
+
+    def count_active(self) -> int:
+        with self._lock:
+            return sum(1 for t in self._tasks.values() if t.status in ACTIVE_STATUSES)
+
+    def pop_expired(self, ttl_seconds: float) -> List[Task]:
+        """Remove and return finished tasks whose last update is older than the TTL."""
+        cutoff = time.time() - ttl_seconds
+        with self._lock:
+            expired = [
+                t for t in self._tasks.values()
+                if t.status in TERMINAL_STATUSES and t.updated_at < cutoff
+            ]
+            for t in expired:
+                del self._tasks[t.id]
+            return expired
+
+    def snapshot(self) -> Dict[str, dict]:
+        with self._lock:
+            return {tid: asdict(t) for tid, t in self._tasks.items()}
+
+
+tasks = TaskStore()
