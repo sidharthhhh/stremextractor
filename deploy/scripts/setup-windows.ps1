@@ -227,12 +227,21 @@ Remove-Item $rootFile -ErrorAction SilentlyContinue
 # ------------------------------------------------------------------ wait
 Write-Step "Waiting for Argo CD to sync everything (up to ${TimeoutSeconds}s; the first run pulls many images)"
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+# Give Argo CD time to notice the (possibly changed) root app before trusting old statuses,
+# and require two consecutive all-healthy checks.
+Start-Sleep -Seconds 20
+$healthyStreak = 0
 while ($true) {
   $json = kubectl -n argocd get applications.argoproj.io -o json 2>$null
   $apps = @()
   if ($LASTEXITCODE -eq 0 -and $json) { $apps = @((($json | Out-String) | ConvertFrom-Json).items) }
   $healthy = @($apps | Where-Object { $_.status.sync.status -eq "Synced" -and $_.status.health.status -eq "Healthy" })
-  if ($apps.Count -gt 1 -and $healthy.Count -eq $apps.Count) { break }
+  if ($apps.Count -gt 1 -and $healthy.Count -eq $apps.Count) {
+    $healthyStreak++
+    if ($healthyStreak -ge 2) { break }
+  } else {
+    $healthyStreak = 0
+  }
   if ((Get-Date) -gt $deadline) {
     Write-Warn "Timed out waiting. Inspect with: kubectl -n argocd get applications"
     break

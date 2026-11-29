@@ -332,6 +332,7 @@ URLs in a Kubernetes Secret, not in Git.
 | An Application stays `OutOfSync` / `Degraded` | Open it in the Argo CD UI to see the failing resource, or run `kubectl -n argocd describe application <name>`. |
 | Windows: `kubectl` can't reach the cluster after a reboot | Run `k3d cluster start streamextractor`, then re-run the setup script (it also fixes the kubeconfig address). |
 | Grafana dashboard shows no app data | Use the app once; the `namespace` variable is filled from live metrics. |
+| Windows (k3d): `AlertmanagerClusterCrashlooping` fires although nothing restarts | Docker Desktop's WSL2 VM shifts its boot time, so every process's `process_start_time_seconds` appears to change. It's harmless on a local test cluster and doesn't happen on real Linux nodes. |
 
 ---
 

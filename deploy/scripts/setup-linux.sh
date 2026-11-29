@@ -180,13 +180,20 @@ EOF
 # ---------------------------------------------------------------- wait
 log "Waiting for Argo CD to sync everything (up to ${TIMEOUT}s; the first run pulls many images)"
 deadline=$((SECONDS + TIMEOUT))
+# Give Argo CD time to notice the (possibly changed) root app before trusting old statuses,
+# and require two consecutive all-healthy checks.
+sleep 20
+healthy_streak=0
 while :; do
   status="$(kubectl -n argocd get applications.argoproj.io \
     -o jsonpath='{range .items[*]}{.metadata.name}={.status.sync.status}/{.status.health.status}{"\n"}{end}' 2>/dev/null || true)"
   total=$(grep -c '=' <<<"$status" || true)
   ok=$(grep -c '=Synced/Healthy' <<<"$status" || true)
   if [[ $total -gt 1 && $ok -eq $total ]]; then
-    break
+    healthy_streak=$((healthy_streak + 1))
+    (( healthy_streak >= 2 )) && break
+  else
+    healthy_streak=0
   fi
   if (( SECONDS >= deadline )); then
     warn "Timed out waiting. Inspect with: kubectl -n argocd get applications"
@@ -204,10 +211,12 @@ BASE="http://${NODE_IP}"
 ARGOCD_PASSWORD="$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || true)"
 GRAFANA_PASSWORD="$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)"
 
+if [[ -n "$APP_HOST" ]]; then APP_URL="http://$APP_HOST/"; else APP_URL="$BASE/"; fi
+
 cat <<EOF
 
 =====================================================================
- StreamExtractor   ${APP_HOST:+http://$APP_HOST/}${APP_HOST:-$BASE/}
+ StreamExtractor   $APP_URL
  Argo CD           $BASE/argocd     user: admin  password: ${ARGOCD_PASSWORD:-<already rotated>}
  Grafana           $BASE/grafana    user: admin  password: $GRAFANA_PASSWORD
  Prometheus        kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090

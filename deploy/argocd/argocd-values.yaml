@@ -11,8 +11,9 @@ configs:
   params:
     # TLS is terminated at the ingress (or not at all on a LAN); serve plain HTTP.
     server.insecure: true
+    # Serve the UI and API under /argocd (the ingress forwards the prefix unchanged).
+    # Don't also set server.basehref: that is for proxies that strip the prefix.
     server.rootpath: /argocd
-    server.basehref: /argocd
   cm:
     timeout.reconciliation: 180s
     # Treat Applications as healthy only when their resources are healthy (needed for app-of-apps).
