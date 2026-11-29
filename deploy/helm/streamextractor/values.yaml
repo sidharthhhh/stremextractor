@@ -3,7 +3,7 @@
 image:
   repository: ghcr.io/sidharthhhh/stremextractor
   # Bumped automatically by .github/workflows/release.yml on every push to main.
-  tag: "latest" # image-tag
+  tag: "sha-3cad077c97eb" # image-tag
   pullPolicy: IfNotPresent
 
 # Needed only if the GHCR package is private, e.g. [{ name: ghcr-pull }]
