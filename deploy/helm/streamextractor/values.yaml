@@ -11,7 +11,7 @@ imagePullSecrets: []
 
 # Job state lives in process memory, so keep a single replica (Recreate strategy).
 # Scale throughput with config.maxConcurrentJobs instead.
-replicaCount: 2
+replicaCount: 1
 
 nameOverride: ""
 fullnameOverride: ""
