@@ -11,7 +11,7 @@ imagePullSecrets: []
 
 # Job state lives in process memory, so keep a single replica (Recreate strategy).
 # Scale throughput with config.maxConcurrentJobs instead.
-replicaCount: 1
+replicaCount: 2
 
 nameOverride: ""
 fullnameOverride: ""
@@ -19,8 +19,8 @@ fullnameOverride: ""
 # Application settings, rendered into a ConfigMap and loaded as env vars.
 config:
   logLevel: INFO
-  maxConcurrentJobs: 2
-  maxQueuedJobs: 20
+  maxConcurrentJobs: 4
+  maxQueuedJobs: 40
   maxFilesizeMb: 2048
   ffmpegTimeoutSeconds: 1800
   fileCleanupDelay: 60
@@ -38,9 +38,10 @@ service:
 ingress:
   enabled: true
   className: traefik # k3s ships Traefik
-  # Empty host = match any hostname, so the app answers on http://<node-ip>/.
-  # Set a real domain for production, e.g. streamextractor.example.com
+  # Empty host = match any hostname (streamextractor.local, localhost, etc.).
+  # Set a specific domain for production or add to the hosts list.
   host: ""
+  hosts: []
   path: /
   annotations: {}
   # tls:
@@ -54,11 +55,11 @@ tempStorage:
 
 resources:
   requests:
-    cpu: 250m
-    memory: 256Mi
+    cpu: 500m
+    memory: 512Mi
   limits:
-    cpu: "2"
-    memory: 2Gi
+    cpu: "4"
+    memory: 4Gi
 
 podSecurityContext:
   runAsNonRoot: true
