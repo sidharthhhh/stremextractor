@@ -2,17 +2,27 @@ import glob
 import logging
 import os
 import re
+import shutil
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
 import yt_dlp
 
+from backend.config import settings
+from backend.services.ytdlp_options import anti_bot_options, scrub_process_manager_env
+
 logger = logging.getLogger(__name__)
+
+# Must happen before yt-dlp spawns its JS runtime (see ytdlp_options).
+scrub_process_manager_env()
 
 ProgressCallback = Callable[[float], None]
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_BOT_CHECK_RE = re.compile(
+    r"Sign in to confirm|not a bot|LOGIN_REQUIRED|IP is likely being blocked", re.IGNORECASE
+)
 _PARTIAL_SUFFIXES = (".part", ".ytdl", ".temp")
 
 
@@ -47,7 +57,40 @@ class _YtdlpLogger:
 def _clean_error(exc: Exception) -> str:
     msg = _ANSI_RE.sub("", str(exc)).strip()
     msg = re.sub(r"^ERROR:\s*", "", msg)
+    if _BOT_CHECK_RE.search(msg):
+        logger.warning(
+            "Blocked by the site's bot check: %s. Configure YTDLP_PROXY (e.g. Cloudflare WARP), "
+            "YTDLP_POT_PROVIDER_URL, or YTDLP_COOKIES_FILE (see README > YouTube bot checks).", msg
+        )
+        return (
+            "The site asked this server to sign in or prove it isn't a bot, so the video "
+            "can't be downloaded right now. Please try again later."
+        )
     return msg or "Download failed"
+
+
+def _private_cookie_copy(output_dir: str, task_id: str) -> Optional[str]:
+    """
+    yt-dlp rewrites its cookie file when it finishes, so concurrent jobs must not share
+    one. Give each job its own copy and leave the configured file untouched.
+    """
+    source = settings.ytdlp_cookies_file
+    if not source:
+        return None
+    if not os.path.isfile(source):
+        logger.error("YTDLP_COOKIES_FILE %s does not exist; continuing without cookies", source)
+        return None
+    os.makedirs(output_dir, exist_ok=True)
+    copy = os.path.join(output_dir, f"cookies_{task_id}.txt")
+    shutil.copyfile(source, copy)
+    return copy
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def _find_output(output_dir: str, task_id: str) -> Optional[str]:
@@ -109,17 +152,15 @@ def download_video(
         "noplaylist": True,
         "progress_hooks": [progress_hook],
         "quiet": True,
-        "no_warnings": True,
         "noprogress": True,
         "logger": _YtdlpLogger(),
         "socket_timeout": 30,
         "retries": 3,
         "fragment_retries": 3,
         "overwrites": True,
-        # Request the Android client first; it is less affected by YouTube's
-        # web bot-protection than the default web client.
-        "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
     }
+    cookie_file = _private_cookie_copy(output_dir, task_id)
+    ydl_opts.update(anti_bot_options(cookie_file))
     if not audio_only:
         ydl_opts["merge_output_format"] = "mp4"
     if max_filesize:
@@ -144,6 +185,9 @@ def download_video(
         if path is None:
             raise DownloadError(_clean_error(exc)) from exc
         logger.warning("Task %s: recovered output after yt-dlp error: %s", task_id, exc)
+    finally:
+        if cookie_file:
+            _remove_quietly(cookie_file)
 
     path = None
     if info:

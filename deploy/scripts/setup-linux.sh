@@ -52,6 +52,23 @@ warn() { printf '\033[1;33mWARN:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1; }
 
+ensure_hosts_entry() {
+  local host="$1"
+  if [[ -z "$host" || "$host" == "localhost" || "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    return 0
+  fi
+  if ! grep -qE "^[[:space:]]*127\.0\.0\.1[[:space:]]+([^#]*[[:space:]])?${host//./\\.}([[:space:]]|#|\$)" /etc/hosts 2>/dev/null; then
+    log "Adding '${host}' to /etc/hosts (127.0.0.1)"
+    if [[ -n "$SUDO" ]]; then
+      echo "127.0.0.1 ${host}" | $SUDO tee -a /etc/hosts >/dev/null 2>&1 || warn "Could not write to /etc/hosts. Add manually: 127.0.0.1 ${host}"
+    elif [[ -w /etc/hosts ]]; then
+      echo "127.0.0.1 ${host}" >> /etc/hosts 2>/dev/null || warn "Could not write to /etc/hosts. Add manually: 127.0.0.1 ${host}"
+    else
+      warn "Could not update /etc/hosts automatically. Please add manually: 127.0.0.1 ${host}"
+    fi
+  fi
+}
+
 SUDO=""
 if [[ $EUID -ne 0 ]]; then
   if need sudo; then SUDO="sudo"; elif ! $SKIP_K3S; then die "Run as root (or install sudo) to install k3s."; fi
@@ -206,19 +223,21 @@ echo
 kubectl -n argocd get applications.argoproj.io
 
 # ---------------------------------------------------------------- summary
-NODE_IP="$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
-BASE="http://${NODE_IP}"
+ensure_hosts_entry "streamextractor.local"
+if [[ -n "$APP_HOST" ]]; then ensure_hosts_entry "$APP_HOST"; fi
+
+DISPLAY_HOST="${APP_HOST:-localhost}"
+BASE="http://${DISPLAY_HOST}"
+APP_URL="${BASE}/"
 ARGOCD_PASSWORD="$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || true)"
 GRAFANA_PASSWORD="$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)"
-
-if [[ -n "$APP_HOST" ]]; then APP_URL="http://$APP_HOST/"; else APP_URL="$BASE/"; fi
 
 cat <<EOF
 
 =====================================================================
- StreamExtractor   $APP_URL
- Argo CD           $BASE/argocd     user: admin  password: ${ARGOCD_PASSWORD:-<already rotated>}
- Grafana           $BASE/grafana    user: admin  password: $GRAFANA_PASSWORD
+ StreamExtractor   $APP_URL  (or http://streamextractor.local/)
+ Argo CD           $BASE/argocd  (or http://streamextractor.local/argocd)     user: admin  password: ${ARGOCD_PASSWORD:-<already rotated>}
+ Grafana           $BASE/grafana  (or http://streamextractor.local/grafana)    user: admin  password: $GRAFANA_PASSWORD
  Prometheus        kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090
 =====================================================================
  kubectl:  export KUBECONFIG=${KUBECONFIG:-~/.kube/config}

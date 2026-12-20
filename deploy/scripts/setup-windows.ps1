@@ -81,6 +81,40 @@ function New-RandomPassword([int]$Length = 20) {
   -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
 }
 
+function Ensure-HostsEntry([string]$HostName) {
+  if (-not $HostName -or $HostName -eq "localhost" -or $HostName -match '^\d+\.\d+\.\d+\.\d+$') { return }
+  if ($HostName -notmatch '^[a-zA-Z0-9.-]+$') { return }
+  $hostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
+  $hasEntry = $false
+  try {
+    $hostsContent = Get-Content $hostsPath -ErrorAction SilentlyContinue
+    $hasEntry = [bool]($hostsContent | Where-Object { $_ -match "^\s*127\.0\.0\.1\s+([^#]*\s)?$([regex]::Escape($HostName))(\s|#|$)" })
+  } catch {}
+
+  if (-not $hasEntry) {
+    $entry = "127.0.0.1 $HostName"
+    try {
+      $existing = Get-Content $hostsPath -Raw -ErrorAction Stop
+      $prefix = if ($existing -and -not $existing.EndsWith("`n")) { [Environment]::NewLine } else { "" }
+      Add-Content -Path $hostsPath -Value "$prefix$entry" -ErrorAction Stop
+      Write-Step "Added '$entry' to $hostsPath"
+      return
+    } catch {
+      try {
+        Write-Step "Requesting elevation to add '$HostName' to $hostsPath..."
+        $psScript = "`$p='$hostsPath'; `$r=Get-Content `$p -Raw -ErrorAction SilentlyContinue; `$nl=if(`$r -and -not `$r.EndsWith(`"`n`")){[Environment]::NewLine}else{''}; Add-Content -Path `$p -Value (`$nl + '$entry')"
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($psScript))
+        $p = Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -EncodedCommand $encoded" -PassThru -Wait
+        if ($p.ExitCode -eq 0) {
+          Write-Step "Added '$entry' to $hostsPath via elevated prompt."
+          return
+        }
+      } catch {}
+    }
+    Write-Warn "Could not update $hostsPath automatically.`n      To access via $HostName, run this in an Administrator PowerShell:`n      Add-Content -Path `"$hostsPath`" -Value `"$entry`"`n      (Alternatively, access directly via http://localhost:$HttpPort/)"
+  }
+}
+
 # ------------------------------------------------------------------ prerequisites
 # Pick up tools installed earlier (e.g. by winget) even if this terminal predates them.
 Update-SessionPath
@@ -252,22 +286,26 @@ while ($true) {
 kubectl -n argocd get applications.argoproj.io
 
 # ------------------------------------------------------------------ summary
-if ($UseExistingCluster) {
-  $nodeIp = kubectl get nodes -o jsonpath="{.items[0].status.addresses[0].address}"
-  $base = "http://$nodeIp"
-} else {
-  $base = "http://localhost:$HttpPort"
-}
+Ensure-HostsEntry "streamextractor.local"
+if ($AppHost) { Ensure-HostsEntry $AppHost }
+
+$portSuffix = if ($HttpPort -and $HttpPort -ne 80 -and -not $UseExistingCluster) { ":$HttpPort" } else { "" }
+$displayHost = if ($AppHost) { $AppHost } else { "localhost" }
+$base = "http://${displayHost}${portSuffix}"
+$appUrl = "$base/"
+$argoUrl = "$base/argocd"
+$grafanaUrl = "$base/grafana"
 $argoSecret = kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" 2>$null
 $argoPassword = if ($argoSecret) { ConvertFrom-Base64 $argoSecret } else { "<already rotated>" }
 $grafanaPassword = ConvertFrom-Base64 (kubectl -n monitoring get secret grafana-admin -o jsonpath="{.data.admin-password}")
-$appUrl = if ($AppHost) { "http://$AppHost/" } else { "$base/" }
+
+$localDomainBase = "http://streamextractor.local${portSuffix}"
 
 Write-Host ""
 Write-Host "=====================================================================" -ForegroundColor Green
-Write-Host " StreamExtractor   $appUrl"
-Write-Host " Argo CD           $base/argocd     user: admin  password: $argoPassword"
-Write-Host " Grafana           $base/grafana    user: admin  password: $grafanaPassword"
+Write-Host " StreamExtractor   $appUrl  (or $localDomainBase/)"
+Write-Host " Argo CD           $argoUrl  (or $localDomainBase/argocd)     user: admin  password: $argoPassword"
+Write-Host " Grafana           $grafanaUrl  (or $localDomainBase/grafana)    user: admin  password: $grafanaPassword"
 Write-Host " Prometheus        kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090"
 Write-Host "=====================================================================" -ForegroundColor Green
 if (-not $UseExistingCluster) {

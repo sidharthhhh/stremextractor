@@ -75,6 +75,44 @@ spec:
               mountPath: /data/temp
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.ytdlp.cookiesSecret }}
+            # Mounted as a directory (no subPath) so Secret updates reach the pod without a restart.
+            - name: youtube-cookies
+              mountPath: /etc/streamextractor/cookies
+              readOnly: true
+            {{- end }}
+        {{- with .Values.ytdlp.potProvider }}
+        {{- if .enabled }}
+        # Generates YouTube PO tokens for yt-dlp (bgutil); reached on localhost.
+        - name: pot-provider
+          image: "{{ .image.repository }}:{{ .image.tag }}"
+          imagePullPolicy: {{ .image.pullPolicy }}
+          # Listen on all pod addresses: kubelet probes arrive on the pod IP.
+          args: ["--host", "0.0.0.0", "--port", "{{ .port }}"]
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          ports:
+            - name: pot
+              containerPort: {{ .port }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: pot
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: pot
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            {{- toYaml .resources | nindent 12 }}
+          volumeMounts:
+            - name: pot-tmp
+              mountPath: /tmp
+        {{- end }}
+        {{- end }}
       volumes:
         - name: temp
           emptyDir:
@@ -82,6 +120,20 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 512Mi
+        {{- if .Values.ytdlp.potProvider.enabled }}
+        - name: pot-tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        {{- end }}
+        {{- if .Values.ytdlp.cookiesSecret }}
+        - name: youtube-cookies
+          secret:
+            secretName: {{ .Values.ytdlp.cookiesSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.ytdlp.cookiesSecretKey }}
+                path: cookies.txt
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

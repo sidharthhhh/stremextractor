@@ -1,7 +1,7 @@
 StreamExtractor {{ .Values.image.tag }} has been deployed to namespace {{ .Release.Namespace }}.
 {{- if .Values.ingress.enabled }}
 
-  URL: http://{{ .Values.ingress.host | default "<node-ip>" }}{{ .Values.ingress.path }}
+  URL: http://{{ .Values.ingress.host | default "streamextractor.local" }}{{ .Values.ingress.path }}
 {{- else }}
 
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "streamextractor.fullname" . }} 8000:{{ .Values.service.port }}

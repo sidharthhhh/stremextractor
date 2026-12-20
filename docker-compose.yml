@@ -12,8 +12,23 @@ services:
       MAX_QUEUED_JOBS: ${MAX_QUEUED_JOBS:-20}
       MAX_FILESIZE_MB: ${MAX_FILESIZE_MB:-2048}
       TASK_TTL_SECONDS: ${TASK_TTL_SECONDS:-3600}
+      # YouTube bot-check countermeasures (README > "YouTube bot checks on servers").
+      YTDLP_POT_PROVIDER_URL: http://pot-provider:4416
+      YTDLP_PROXY: ${YTDLP_PROXY:-}
+      # To use cookies: put cookies.txt next to this file, uncomment the volume
+      # below and set YTDLP_COOKIES_FILE=/run/secrets/youtube-cookies.txt
+      YTDLP_COOKIES_FILE: ${YTDLP_COOKIES_FILE:-}
     volumes:
       - temp-data:/data/temp
+      # - ./cookies.txt:/run/secrets/youtube-cookies.txt:ro
+    depends_on:
+      - pot-provider
+    restart: unless-stopped
+
+  # Generates YouTube PO tokens for yt-dlp (bgutil). Only reachable inside this network.
+  pot-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    container_name: streamextractor-pot-provider
     restart: unless-stopped
 
 volumes:

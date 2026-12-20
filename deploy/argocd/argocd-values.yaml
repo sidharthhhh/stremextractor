@@ -4,7 +4,7 @@
 #   2. The "argocd" Application then manages Argo CD itself from Git (self-management).
 
 global:
-  # No hostname: the UI is served path-based at http://<node-ip>/argocd
+  # Empty domain so the UI works on any host (http://streamextractor.local/argocd, http://localhost:8080/argocd, etc.)
   domain: ""
 
 configs:

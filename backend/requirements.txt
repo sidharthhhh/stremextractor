@@ -1,6 +1,10 @@
 fastapi>=0.110.0,<1.0
 uvicorn[standard]>=0.29.0
-yt-dlp>=2025.1.1
+# [default] adds the yt-dlp-ejs challenge solver; [deno] bundles a JS runtime for it.
+yt-dlp[default,deno]>=2025.11.12
+# PO-token plugin for yt-dlp; talks to the bgutil provider (sidecar / compose service).
+# Keep in step with the provider image tag in deploy/helm/streamextractor/values.yaml.
+bgutil-ytdlp-pot-provider==2.0.2
 pydantic>=2.6.4,<3.0
 pydantic-settings>=2.2.1,<3.0
 prometheus-client>=0.20,<1.0

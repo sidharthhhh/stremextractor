@@ -17,6 +17,19 @@ data:
   METRICS_PORT: {{ ternary .Values.metrics.port 0 .Values.metrics.enabled | quote }}
   TEMP_DIR: /data/temp
   XDG_CACHE_HOME: /tmp/cache
+  YTDLP_PLAYER_CLIENTS: {{ .Values.ytdlp.playerClients | quote }}
+  {{- if .Values.ytdlp.potProvider.enabled }}
+  YTDLP_POT_PROVIDER_URL: "http://127.0.0.1:{{ .Values.ytdlp.potProvider.port }}"
+  {{- end }}
+  {{- if .Values.ytdlp.cookiesSecret }}
+  YTDLP_COOKIES_FILE: /etc/streamextractor/cookies/cookies.txt
+  {{- end }}
+  {{- with .Values.ytdlp.proxy }}
+  YTDLP_PROXY: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.ytdlp.sourceAddress }}
+  YTDLP_SOURCE_ADDRESS: {{ . | quote }}
+  {{- end }}
   {{- range $key, $value := .Values.config.extraEnv }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

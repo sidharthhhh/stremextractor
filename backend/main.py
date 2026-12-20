@@ -17,6 +17,7 @@ from backend.config import settings
 from backend.models import DownloadRequest, DownloadResponse, TaskStatus
 from backend.services import jobs
 from backend.services.processor import ffmpeg_path
+from backend.services import ytdlp_options
 from backend.state import tasks
 from backend.utils.cleanup import clear_directory, delete_file_after_delay, remove_task_files
 from backend.utils.url_guard import UnsafeURLError, ensure_public_url
@@ -98,6 +99,7 @@ async def health():
         "status": "ok",
         "ffmpeg": ffmpeg_path() is not None,
         "active_jobs": tasks.count_active(),
+        "ytdlp": ytdlp_options.describe(),
     }
 
 

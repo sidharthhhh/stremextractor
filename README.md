@@ -101,7 +101,13 @@ Copy the `.env.example` files and override values per environment. **Never commi
 | `DEBUG` | `false` | Exposes `/api/debug/tasks` and `/api/docs`. Keep `false` in production. |
 | `LOG_LEVEL` | `INFO` | Python log level. |
 | `METRICS_PORT` | `0` | Serve Prometheus metrics on this separate port (`0` = off; the Helm chart uses `9100`). |
-| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed origins for split deployments. Empty disables CORS. |
+| `YTDLP_JS_RUNTIMES` | `auto` | JS runtime(s) for YouTube challenges: bundled Deno, then `node`/`bun` on PATH. Or e.g. `node:/usr/bin/node`. |
+| `YTDLP_PLAYER_CLIENTS` | _empty_ | Pin YouTube player clients (e.g. `mweb,web`). Empty = yt-dlp's defaults (auto-adds `mweb` when `YTDLP_POT_PROVIDER_URL` is set). |
+| `YTDLP_PROXY` | _unset_ | Proxy for yt-dlp, e.g. `socks5://127.0.0.1:40000` (Cloudflare WARP). |
+| `YTDLP_POT_PROVIDER_URL` | _unset_ | bgutil PO-token provider, e.g. `http://127.0.0.1:4416`. |
+| `YTDLP_SOURCE_ADDRESS` | _unset_ | Bind yt-dlp outbound connections to a specific IP (e.g. `0.0.0.0` to force IPv4). |
+| `YTDLP_COOKIES_FILE` | _unset_ | Optional fallback `cookies.txt` if bot checks persist without sign-in (see below). |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173,http://streamextractor.local,http://streamextractor.local:8080` | Allowed origins for split deployments. Empty disables CORS (recommended behind Nginx). |
 | `STATIC_DIR` | _unset_ | Serve the built frontend from this directory at `/`. |
 | `TEMP_DIR` | `backend/temp` | Working directory for downloads. **Wiped on startup.** |
 | `MAX_CONCURRENT_JOBS` | `2` | Downloads/encodes running in parallel. |
@@ -130,6 +136,60 @@ Copy the `.env.example` files and override values per environment. **Never commi
 | `GET` | `/api/health` | Liveness check plus FFmpeg availability. |
 
 Times accept seconds (`90`, `1.5`), `MM:SS` or `HH:MM:SS(.ms)`. Formats: `mp4`, `mp4_h264`, `webm`, `mp3`, `wav`.
+
+### YouTube bot checks on servers
+
+On cloud/VPS IPs YouTube often answers with *"Sign in to confirm you're not a bot"*
+(`LOGIN_REQUIRED` / HTTP 403). The app shows users a clear message when that happens, and logs
+which setting to try.
+
+**1. Make sure the basics are in place** (fixes most cases):
+
+```bash
+cd /path/to/streamextractor
+source backend/venv/bin/activate
+pip install -U -r backend/requirements.txt          # yt-dlp[default,deno]: solver scripts + bundled Deno
+python -m backend.diagnose "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+```
+
+`diagnose` uses the same settings as the app and prints the JS runtime, cookies, proxy and PO-token
+provider in effect, then resolves the video without downloading it. Expect `OK: ... best video 2160p`.
+Then restart the app (e.g. `pm2 restart <name>`). Run `pip install -U yt-dlp` regularly; YouTube
+changes often.
+
+Running under **PM2** is handled: PM2 passes IPC variables (`NODE_CHANNEL_FD`, …) to the backend, and
+those would break the Node.js subprocess yt-dlp uses for challenges. The backend removes them at startup.
+
+**2. Avoiding YouTube sign-in on EC2 / cloud IPs (cookie-less first):**
+
+AWS EC2 and datacenter IPs are frequently flagged by YouTube's IP reputation checks. To avoid
+signing in with cookies, configure **proxy egress** and/or a **PO-token provider** in
+`backend/.env`, then re-run `diagnose`:
+
+| Setting | What to do (no Google sign-in required) |
+| --- | --- |
+| `YTDLP_PROXY` | **Recommended on EC2:** Route only `yt-dlp` traffic (not Nginx or FastAPI) through Cloudflare WARP in SOCKS5 proxy mode so YouTube does not see the EC2 datacenter IP:<br>`warp-cli registration new && warp-cli mode proxy && warp-cli proxy port 40000 && warp-cli connect`<br>Then set `YTDLP_PROXY=socks5://127.0.0.1:40000`. A residential proxy URL works too. |
+| `YTDLP_POT_PROVIDER_URL` | Generate PO tokens without logging in: `docker run -d --restart unless-stopped -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider:2.0.2` (the `bgutil-ytdlp-pot-provider` plugin is already in `backend/requirements.txt`), then set `YTDLP_POT_PROVIDER_URL=http://127.0.0.1:4416`. The backend automatically adds `mweb` alongside yt-dlp's default clients when this is set. |
+| `YTDLP_SOURCE_ADDRESS` | On dual-stack EC2 instances where IPv6 triggers blocks (or vice versa), set `YTDLP_SOURCE_ADDRESS=0.0.0.0` to force IPv4. |
+| `YTDLP_COOKIES_FILE` | **Last resort only** if this IP still requires sign-in: export a `cookies.txt` from a throwaway Google account in a private window (`https://www.youtube.com/robots.txt`), copy it to the server (`chmod 600`), and set this path. Each job uses a private copy so the source file is never modified. |
+
+`GET /api/health` shows the active yt-dlp setup (no secrets).
+
+### Deploying UI + Backend on EC2 with Nginx
+
+Use [`deploy/nginx/streamextractor.conf`](deploy/nginx/streamextractor.conf) to serve the built UI
+(`frontend/dist`) and reverse-proxy `/api/` to `uvicorn` on `127.0.0.1:8000` (with `proxy_buffering off`
+and `1800s` timeouts for large downloads):
+
+```bash
+cd frontend && npm ci && npm run build
+sudo cp deploy/nginx/streamextractor.conf /etc/nginx/sites-available/streamextractor
+sudo ln -sf /etc/nginx/sites-available/streamextractor /etc/nginx/sites-enabled/streamextractor
+sudo nginx -t && sudo systemctl reload nginx
+
+# Run backend as a single worker (CORS_ORIGINS= can be empty since Nginx serves same-origin)
+backend/venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips='127.0.0.1' --workers 1
+```
 
 ### Production notes
 
@@ -173,16 +233,15 @@ deploy/
 | `alloy` | Ships every pod's logs to Loki | `monitoring` |
 | `streamextractor` | The app (`deploy/helm/streamextractor`) | `streamextractor` |
 
-Everything is served path-based through the k3s Traefik ingress, so no DNS is needed:
+Everything is served path-based through the k3s Traefik ingress using the local domain name `streamextractor.local` (mapped to `127.0.0.1` in your hosts file). Using a local domain name prevents access breaking when Docker host IPs or DHCP leases dynamically change:
 
 | URL | What |
 | --- | --- |
-| `http://<node-ip>/` | StreamExtractor |
-| `http://<node-ip>/argocd` | Argo CD UI (user `admin`) |
-| `http://<node-ip>/grafana` | Grafana (user `admin`) |
+| `http://streamextractor.local/` | StreamExtractor |
+| `http://streamextractor.local/argocd` | Argo CD UI (user `admin`) |
+| `http://streamextractor.local/grafana` | Grafana (user `admin`) |
 
-On Windows (k3d) use `http://localhost:8080` instead of `http://<node-ip>`. Both scripts print the URLs
-and the generated passwords when they finish.
+On Windows (k3d) use `http://streamextractor.local:8080/` (mapped to host port 8080). Both setup scripts automatically ensure `127.0.0.1 streamextractor.local` is present in your hosts file (or prompt if elevated permissions are needed) and print the ready-to-use URLs and generated passwords when they finish.
 
 ### Prerequisites
 
@@ -215,7 +274,7 @@ The first run takes 5-10 minutes while images are pulled. Check progress with
 | `--repo URL` | `-RepoUrl URL` | Git repo Argo CD syncs from (default: this clone's `origin`). Set this for forks. |
 | `--revision REF` | `-Revision REF` | Branch or tag to deploy (default `main`). |
 | `--git-token TOKEN` | `-GitToken TOKEN` | Read token if the repo is private. |
-| `--host NAME` | `-AppHost NAME` | Serve the app on one hostname instead of any host. |
+| `--host NAME` | `-AppHost NAME` | Serve the app only on this hostname instead of matching any host (e.g. `streamextractor.local`). |
 | `--local-image` | `-LocalImage` | Build the image locally and load it into the cluster (no registry needed). |
 | `--no-logs` | `-NoLogs` | Skip Loki and Alloy (saves about 400 MB RAM). |
 | `--timeout SEC` | `-TimeoutSeconds SEC` | How long to wait for everything to become healthy (default 900). |

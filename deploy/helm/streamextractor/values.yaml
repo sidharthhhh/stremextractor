@@ -31,6 +31,36 @@ config:
   # Any extra env vars: { KEY: value }
   extraEnv: {}
 
+# Countermeasures for YouTube's "Sign in to confirm you're not a bot" check on
+# server IPs. See README > "YouTube bot checks on servers".
+ytdlp:
+  # PO-token provider (bgutil) as a sidecar in the app pod, reached on localhost.
+  potProvider:
+    enabled: true
+    image:
+      repository: brainicism/bgutil-ytdlp-pot-provider
+      # Keep in step with bgutil-ytdlp-pot-provider in backend/requirements.txt.
+      tag: "2.0.2"
+      pullPolicy: IfNotPresent
+    port: 4416
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+  # Name of an existing Secret holding a Netscape cookies.txt. The most reliable fix
+  # if the bot check persists. Create it out of band (never commit cookies):
+  #   kubectl -n streamextractor create secret generic youtube-cookies --from-file=cookies.txt=./cookies.txt
+  cookiesSecret: ""
+  cookiesSecretKey: cookies.txt
+  # Proxy for yt-dlp traffic, e.g. socks5://warp.warp.svc:1080 or a residential proxy.
+  proxy: ""
+  # Bind yt-dlp outbound connections to a specific IP, e.g. "0.0.0.0" to force IPv4.
+  sourceAddress: ""
+  # Pin YouTube player clients (comma-separated). Empty = yt-dlp's defaults.
+  playerClients: ""
+
 service:
   type: ClusterIP
   port: 80
