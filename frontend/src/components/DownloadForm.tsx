@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { DownloadRequest, OutputFormat } from '../api/client';
-import { Youtube, Settings2, Download, Crop, Clock, AlertCircle } from 'lucide-react';
+import { Link2, Settings2, Download, Crop, Clock, AlertCircle } from 'lucide-react';
 
 // Seconds, MM:SS or HH:MM:SS with optional fractional seconds (mirrors backend validation).
 const TIME_PATTERN = String.raw`(\d+:)?(\d+:)?\d+(\.\d+)?`;
@@ -40,13 +40,13 @@ export function DownloadForm({ onSubmit, isLoading, error }: Props) {
         <form onSubmit={handleSubmit} className="space-y-6">
             <div className="space-y-2">
                 <label className="text-sm font-medium text-purple-100/80 flex items-center gap-2">
-                    <Youtube className="w-4 h-4" /> Video URL
+                    <Link2 className="w-4 h-4" /> Video URL
                 </label>
                 <div className="relative">
                     <input
                         type="url"
                         required
-                        placeholder="Paste YouTube, X, TikTok, or Instagram link..."
+                        placeholder="Paste X, TikTok, Instagram, or video link..."
                         value={url}
                         onChange={(e) => setUrl(e.target.value)}
                         className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3.5 text-white placeholder-white/30 focus:outline-none focus:ring-2 focus:ring-purple-500/50 transition-all font-medium"
